@@ -33,7 +33,7 @@ import pandas as pd
 import requests
 
 PETRINEX = "https://www.petrinex.gov.ab.ca/publicdata/API/Files/AB"
-ST37_URL = "https://static.aer.ca/prd/documents/sts/st37/ST37_Shapefiles.zip"
+ST37_URL = "https://www.aer.ca/prd/documents/sts/st37/ST_37_GeoDB.zip"
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEMPLATE = os.path.join(HERE, "map_template.html")
 
@@ -100,17 +100,17 @@ def _read_dbf(path: str, columns: list[str]) -> pd.DataFrame:
 
 
 def st37_tables(cache: str) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Surface- and bottom-hole coordinate tables from the AER ST37 shapefile package.
+    """Surface- and bottom-hole coordinate tables from the AER ST37 well geodatabase.
 
-    Only the two attribute tables (.dbf) are kept; the coordinates are stored as attributes.
+    AER publishes ST37 as a file geodatabase (ST_37_GeoDB.zip, about 1.3 GB). Only the
+    surface-hole and bottom-hole layers are read; the coordinates are stored as attributes.
     """
+    from pyogrio.raw import read
+
     dest = os.path.join(cache, "st37")
-    want = {"SurfaceHole": None, "BottomHole": None}
-    for key in want:
-        hits = glob.glob(os.path.join(dest, "**", f"ST37_{key}_*.dbf"), recursive=True)
-        want[key] = hits[0] if hits else None
-    if not all(want.values()):
-        log(f"  downloading AER ST37 well locations (~565 MB, one time only): {ST37_URL}")
+    gdb = glob.glob(os.path.join(dest, "**", "*.gdb"), recursive=True)
+    if not gdb:
+        log(f"  downloading AER ST37 well locations (~1.3 GB, one time only): {ST37_URL}")
         os.makedirs(dest, exist_ok=True)
         tmp = os.path.join(dest, "st37.zip")
         with HTTP.get(ST37_URL, stream=True, timeout=3600) as r:
@@ -118,16 +118,21 @@ def st37_tables(cache: str) -> tuple[pd.DataFrame, pd.DataFrame]:
             with open(tmp, "wb") as fh:
                 shutil.copyfileobj(r.raw, fh, length=1 << 20)
         with zipfile.ZipFile(tmp) as z:
-            for name in z.namelist():
-                base = os.path.basename(name)
-                if base.startswith(("ST37_SurfaceHole_", "ST37_BottomHole_")):
-                    with open(os.path.join(dest, base), "wb") as fh:
-                        fh.write(z.read(name))
+            z.extractall(dest)
         os.remove(tmp)
-        for key in want:
-            want[key] = glob.glob(os.path.join(dest, "**", f"ST37_{key}_*.dbf"), recursive=True)[0]
-    sh = _read_dbf(want["SurfaceHole"], ["Well_Lic", "SH_Lat", "SH_Long"])
-    bh = _read_dbf(want["BottomHole"], ["Well_UWI", "BH_Latitud", "BH_Longitu"])
+        gdb = glob.glob(os.path.join(dest, "**", "*.gdb"), recursive=True)
+    gdb = gdb[0]
+
+    def layer(word: str, columns: list[str]) -> pd.DataFrame:
+        import pyogrio
+        name = next(n for n, _ in pyogrio.list_layers(gdb) if word in n)
+        meta, _f, _g, values = read(gdb, layer=name, columns=columns, read_geometry=False)
+        return pd.DataFrame({k: v for k, v in zip(meta["fields"], values)})
+
+    sh = layer("Surface_Hole", ["Well_Licence_Number", "SH_Actual_Latitude", "SH_Actual_Longitude"])
+    sh.columns = ["Well_Lic", "SH_Lat", "SH_Long"]
+    bh = layer("Bottom_Hole", ["Well_UWI", "BH_Latitude", "BH_Longitude"])
+    bh.columns = ["Well_UWI", "BH_Latitud", "BH_Longitu"]
     return (sh.drop_duplicates("Well_Lic").set_index("Well_Lic"),
             bh.drop_duplicates("Well_UWI").set_index("Well_UWI"))
 
@@ -299,6 +304,9 @@ def build(start: str, end: str, out_dir: str | None, cache: str, top: int) -> No
                 Water_bbl=round(water[m], 1), BOE=round(boe[m], 1), Hours_On=hours[m],
                 BOE_per_day=round(boe[m] / days[m], 2)))
 
+    import history
+    history.enrich(wells_json, months, cache)
+
     log("Step 4/4  Writing outputs")
     os.makedirs(out_dir, exist_ok=True)
     header = pd.DataFrame(header_rows).sort_values(["Formation", "Licensee_Oil_Rank_in_Formation", "UWI"])
@@ -320,7 +328,7 @@ def build(start: str, end: str, out_dir: str | None, cache: str, top: int) -> No
         os.path.join(out_dir, f"top{top}_oil_licensees.csv"), index=False)
 
     data = dict(months=months, days=[days[m] for m in months], total_days=total_days, top=top,
-                generated=date.today().isoformat(), wells=wells_json)
+                generated=date.today().isoformat(), hist_start=history.HIST_START, wells=wells_json)
     write_map(data, os.path.join(out_dir, "map.html"))
     log(f"Done: {len(wells_json):,} wells -> {os.path.abspath(out_dir)}")
     for f, g in zip(("Montney", "Duvernay"), ranks):

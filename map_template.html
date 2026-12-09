@@ -110,6 +110,25 @@ svg text{fill:var(--muted);font-family:var(--f-data);font-size:10px}
 .leaflet-tooltip{position:absolute;padding:5px 8px;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:5px;white-space:nowrap;pointer-events:none;font-size:12px;box-shadow:0 2px 8px rgba(0,0,0,.15)}
 .town-label{font-family:var(--f-display);font-size:12.5px;font-weight:600;color:var(--muted);letter-spacing:.03em;white-space:nowrap;pointer-events:none}
 .mer-label{font-family:var(--f-data);font-size:11px;color:var(--landline);white-space:nowrap;pointer-events:none}
+.sl{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 10px;align-items:center;margin-top:8px}
+.sl label{font-size:12.5px;color:var(--muted)}.sl output{font-family:var(--f-data);font-size:12.5px;text-align:right;min-width:62px}
+.sl input[type=range]{grid-column:1/-1;width:100%;accent-color:var(--accent);margin:2px 0 0}
+.chk{display:flex;flex-direction:column;gap:4px;margin-top:10px;font-size:12.5px}
+.chk label{display:flex;gap:6px;align-items:center}
+.seg.sm button{font-size:13px;padding:4px 9px}
+.segs{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.duo{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:10px}
+.duo>div{border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-width:0}
+.duo .who{font-weight:600;line-height:1.2}
+.duo .v{font-family:var(--f-display);font-size:26px;font-weight:700;line-height:1.1;margin-top:4px}
+.duo .k{font-family:var(--f-data);font-size:11.5px;color:var(--muted);margin-top:4px;line-height:1.5}
+.sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:baseline}
+.flag{display:inline-block;margin:6px 6px 0 0;padding:1px 7px;border-radius:999px;font-size:11.5px;border:1px solid var(--r2);color:var(--r3)}
+.stat{display:flex;gap:18px;flex-wrap:wrap;margin-top:10px}
+.stat .v{font-family:var(--f-display);font-size:24px;font-weight:700;line-height:1}
+.stat .u{font-size:11.5px;color:var(--muted)}
+details.set{margin-top:10px;border:1px solid var(--line);border-radius:8px;padding:6px 10px}
+details.set summary{cursor:pointer;font-family:var(--f-display);font-weight:600;letter-spacing:.03em;text-transform:uppercase;font-size:14px}
 @media (max-width:860px){
   main{grid-template-columns:1fr;grid-template-rows:55vh auto}
   aside{border-left:0;border-top:1px solid var(--line)}
@@ -142,7 +161,8 @@ svg text{fill:var(--muted);font-family:var(--f-data);font-size:10px}
       <div class="tabs" role="tablist">
         <button role="tab" id="t-well" aria-selected="true" data-t="well">Well</button>
         <button role="tab" id="t-ops" aria-selected="false" data-t="ops">Licensees</button>
-        <button role="tab" id="t-cmp" aria-selected="false" data-t="cmp">Compare <span id="cmpn"></span></button>
+        <button role="tab" id="t-pr" aria-selected="false" data-t="pairs">Pairs</button>
+        <button role="tab" id="t-cmp" aria-selected="false" data-t="cmp">Pinned <span id="cmpn"></span></button>
       </div>
       <div class="pane" id="pane"></div>
     </aside>
@@ -209,6 +229,7 @@ function render(){
 }
 function drawSel(){
   selLayer.clearLayers();
+  if(state.tab==='pairs'){drawPairs();return;}
   const s=W.find(w=>w.id===state.sel); const sc=css('--sel');
   state.cmp.forEach(id=>{const w=W.find(x=>x.id===id); if(w) L.circleMarker(pt(w),{radius:radius(w.amb)+4,color:css('--accent'),weight:2,fill:false,interactive:false}).addTo(selLayer);});
   if(!s) return;
@@ -275,6 +296,7 @@ function paneWell(){
    <div><dt>Pool</dt><dd>${esc(s.p||'Not assigned')}</dd></div>
    <div><dt>Formation from</dt><dd>${esc(s.ts==='Pool'?'Pool code':'Licence terminating fm')}</dd></div>
   </dl>
+  <p class="row" style="margin-top:12px"><button class="btn" id="tomatch">Find its closest other-company match</button></p>
   <h3>Same-formation neighbours</h3>
   <div class="row"><label for="rad" class="note" style="margin:0">Radius</label>
    <select id="rad">${[2,5,10,20].map(r=>`<option value="${r}" ${r===state.radius?'selected':''}>${r} km</option>`).join('')}</select>
@@ -314,7 +336,9 @@ function paneCmp(){
 }
 function renderPane(){
   const p=document.getElementById('pane');
-  p.innerHTML=state.tab==='well'?paneWell():state.tab==='ops'?paneOps():paneCmp();
+  if(state.tab==='pairs') computePairs();
+  p.innerHTML=state.tab==='well'?paneWell():state.tab==='ops'?paneOps():state.tab==='pairs'?panePairs():paneCmp();
+  if(state.tab==='pairs') wirePairs(p);
   document.querySelectorAll('.tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.t===state.tab));
   document.getElementById('cmpn').textContent=state.cmp.length?`(${state.cmp.length})`:'';
   p.querySelectorAll('tr[data-id],td[data-id]').forEach(r=>r.onclick=()=>select(r.dataset.id,true));
@@ -322,6 +346,7 @@ function renderPane(){
   p.querySelectorAll('[data-unpin]').forEach(b=>b.onclick=()=>{state.cmp=state.cmp.filter(x=>x!==b.dataset.unpin);drawSel();renderPane();});
   const pin=document.getElementById('pin'); if(pin) pin.onclick=()=>{const id=state.sel;if(state.cmp.includes(id))state.cmp=state.cmp.filter(x=>x!==id);else{state.cmp.push(id);if(state.cmp.length>6)state.cmp.shift();}drawSel();renderPane();};
   const rad=document.getElementById('rad'); if(rad) rad.onchange=()=>{state.radius=+rad.value;drawSel();renderPane();};
+  const tm=document.getElementById('tomatch'); if(tm) tm.onclick=()=>{const s=W.find(w=>w.id===state.sel);PR.f=s.f;PR.focus=s.id;state.tab='pairs';PR.sel=null;renderPane();drawSel();};
   const demo=document.getElementById('demo'); if(demo) demo.onclick=()=>{const w=W.filter(w=>w.rk===1&&w.f==='Montney').sort((a,b)=>b.amb-a.amb)[5]||W[0];select(w.id,true);};
 }
 function select(id,fly){
@@ -346,12 +371,168 @@ function legend(){
   el.addTo(map);
 }
 
+// --- cross-company pairs ---
+// Matches each well with the nearest well of a different licensee in the same formation, using
+// lateral-to-lateral spacing, depth below sea level, lateral heading, spud date and GOR.
+const PR={Montney:{d:1.6,z:30},Duvernay:{d:3,z:25},az:30,sp:36,gor:3,basis:'f12',prod:'oil',
+  mutual:false,excom:true,len:true,f:'Montney',sel:null,focus:null};
+let PAIRS=[];
+const RAD=Math.PI/180, RE=6371000, CX=Math.cos(55*RAD);
+const xy=p=>[p[1]*RAD*RE*CX,p[0]*RAD*RE];
+function lateral(w){
+  if(w._lt!==undefined) return w._lt;
+  if(!w.bh||!w.reach){w._lt=null;return null;}
+  const a=xy(w.sh),b=xy(w.bh),Ln=Math.hypot(b[0]-a[0],b[1]-a[1]);
+  if(Ln<200){w._lt=null;return null;}
+  const t=Math.min(450,.3*Ln)/Ln, h=[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t], pts=[];
+  for(let i=0;i<5;i++){const u=i/4;pts.push([h[0]+(b[0]-h[0])*u,h[1]+(b[1]-h[1])*u]);}
+  const tm=t+(1-t)/2;
+  w._lt={h,b,pts,mid:[(h[0]+b[0])/2,(h[1]+b[1])/2],
+    ll:[w.sh[0]+(w.bh[0]-w.sh[0])*t,w.sh[1]+(w.bh[1]-w.sh[1])*t],
+    ml:[w.sh[0]+(w.bh[0]-w.sh[0])*tm,w.sh[1]+(w.bh[1]-w.sh[1])*tm]};
+  return w._lt;
+}
+function segD(p,a,b){const dx=b[0]-a[0],dy=b[1]-a[1],l2=dx*dx+dy*dy;let t=l2?((p[0]-a[0])*dx+(p[1]-a[1])*dy)/l2:0;t=Math.max(0,Math.min(1,t));return Math.hypot(p[0]-a[0]-t*dx,p[1]-a[1]-t*dy);}
+function spacing(A,B){const m=(P,Q)=>P.pts.reduce((s,p)=>s+segD(p,Q.h,Q.b),0)/P.pts.length;return (m(A,B)+m(B,A))/2;}
+const spudM=w=>w.sp&&w.sp.length>=7?(+w.sp.slice(0,4))*12+(+w.sp.slice(5,7)):null;
+function val(w){
+  const oil=PR.prod==='oil';let tot,d,full;
+  if(PR.basis==='cal'){tot=oil?w.yo:w.yb;d=w.yd;full=30;}
+  else{const n=PR.basis==='f12'?12:6;tot=oil?w['o'+n]:w['b'+n];d=w['d'+n];full=n*30.4;}
+  if(tot==null||!w.reach) return null;
+  if(!(d>0)) d=full;           // hours not reported: assume on all month
+  if(d<Math.min(60,full*.5)) return null;
+  return tot/d*30.4/(w.reach/100);
+}
+const unitLbl=()=>(PR.prod==='oil'?'bbl oil':'BOE')+' / producing month / 100 m';
+function eligible(w){return w.f===PR.f&&w.ss!=null&&lateral(w)&&w.reach>=500&&(!PR.excom||!w.cm);}
+function computePairs(){
+  const S=PR[PR.f],E=[];
+  W.forEach(w=>{if(eligible(w)){const v=val(w);if(v!=null){w._v=v;E.push(w);}}});
+  const best=new Map(),all=[],lim=S.d*1000;
+  for(let i=0;i<E.length;i++){const A=E[i],la=A._lt;
+    for(let j=i+1;j<E.length;j++){const B=E[j];if(A.l===B.l) continue;const lb=B._lt;
+      if(Math.abs(la.mid[0]-lb.mid[0])>lim+3500||Math.abs(la.mid[1]-lb.mid[1])>lim+3500) continue;
+      const dz=Math.abs(A.ss-B.ss); if(dz>S.z) continue;
+      let da=0; if(A.az!=null&&B.az!=null){da=Math.abs(A.az-B.az);da=Math.min(da,180-da);if(da>PR.az) continue;}
+      const sa=spudM(A),sb=spudM(B),ds=sa&&sb?Math.abs(sa-sb):null; if(ds!=null&&ds>PR.sp) continue;
+      if(A.gor&&B.gor&&Math.max(A.gor,B.gor)/Math.max(1,Math.min(A.gor,B.gor))>PR.gor) continue;
+      const lenr=Math.max(A.reach,B.reach)/Math.min(A.reach,B.reach); if(PR.len&&lenr>1.3) continue;
+      const sp=spacing(la,lb); if(sp>lim) continue;
+      const p={a:A,b:B,sp,dz,da,ds,lenr}; all.push(p);
+      for(const w of [A,B]){const c=best.get(w.id);if(!c||sp<c.sp)best.set(w.id,p);}
+    }}
+  let out=PR.mutual&&!PR.focus?all.filter(p=>best.get(p.a.id)===p&&best.get(p.b.id)===p):all;
+  out=out.map(p=>{const hi=p.a._v>=p.b._v?p.a:p.b,lo=hi===p.a?p.b:p.a;return Object.assign(p,{hi,lo,gap:lo._v>0?hi._v/lo._v:99});});
+  if(state.op) out=out.filter(p=>p.a.l===state.op||p.b.l===state.op);
+  if(PR.focus) out=out.filter(p=>p.a.id===PR.focus||p.b.id===PR.focus);
+  out.sort(PR.focus?(x,y)=>x.sp-y.sp:(x,y)=>y.gap-x.gap); PAIRS=out;
+  if(PR.sel!=null&&!PAIRS[PR.sel]) PR.sel=null;
+  if(PR.focus&&PAIRS.length&&PR.sel==null) PR.sel=0;
+}
+function drawPairs(){
+  const ac=css('--accent'),sc=css('--sel');
+  PAIRS.slice(0,500).forEach((p,i)=>{if(i===PR.sel) return;
+    L.polyline([p.hi._lt.ml,p.lo._lt.ml],{color:p.gap>=2?sc:ac,weight:p.gap>=2?2.5:1.5,opacity:.8,interactive:true})
+     .bindTooltip(`${esc(title(p.hi.l))} vs ${esc(title(p.lo.l))} · ${p.gap.toFixed(1)}×`).on('click',()=>{PR.sel=i;renderPane();drawSel();}).addTo(selLayer);});
+  const p=PAIRS[PR.sel]; if(!p) return;
+  [[p.hi,ac],[p.lo,sc]].forEach(([w,c])=>{L.polyline([w.sh,w.bh],{color:c,weight:4,opacity:.95,interactive:false}).addTo(selLayer);
+    L.circleMarker(w.bh,{radius:6,color:c,weight:2.5,fillColor:c,fillOpacity:.35,interactive:false}).addTo(selLayer);});
+  L.polyline([p.hi._lt.ml,p.lo._lt.ml],{color:css('--ink'),weight:1.5,dashArray:'4 4',interactive:false}).addTo(selLayer);
+}
+function curve(series){
+  const wd=360,h=150,pl=40,pb=18,pt_=8,n=Math.max(...series.map(s=>s.v.length));
+  if(n<2) return '';
+  const mx=niceMax(Math.max(1,...series.flatMap(s=>s.v.filter(v=>v!=null))));
+  const X=i=>pl+(wd-pl-8)*i/(n-1),Y=v=>h-pb-(h-pt_-pb)*v/mx;let g='';
+  for(let i=0;i<=3;i++){const y=pt_+(h-pt_-pb)*(1-i/3);g+=`<line x1="${pl}" x2="${wd-4}" y1="${y}" y2="${y}" stroke="var(--line)"/><text x="${pl-5}" y="${y+3}" text-anchor="end">${fmtK(mx*i/3)}</text>`;}
+  series.forEach(s=>{const pts=s.v.map((v,i)=>v==null?null:`${X(i).toFixed(1)},${Y(v).toFixed(1)}`).filter(Boolean).join(' ');
+    g+=`<polyline points="${pts}" fill="none" stroke="${s.c}" stroke-width="2" stroke-linejoin="round"/>`;});
+  const step=n>12?3:n>6?2:1;for(let i=0;i<n;i+=step) g+=`<text x="${X(i)}" y="${h-4}" text-anchor="middle">${i+1}</text>`;
+  return `<svg viewBox="0 0 ${wd} ${h}" width="100%" role="img" aria-label="Production by month on production">${g}</svg><div class="note" style="margin-top:0">Month on production · ${PR.prod==='oil'?'bbl oil':'BOE'} per 100 m of lateral (calendar month, not adjusted for downtime)</div>`;
+}
+function groupStats(p){
+  const S=PR[PR.f],c=[(p.hi._lt.mid[0]+p.lo._lt.mid[0])/2,(p.hi._lt.mid[1]+p.lo._lt.mid[1])/2],z=(p.hi.ss+p.lo.ss)/2;
+  return [p.hi,p.lo].map(w=>{const g=W.filter(x=>x.l===w.l&&x.f===w.f&&x._lt&&x._v!=null&&eligible(x)&&x.ss!=null&&Math.abs(x.ss-z)<=S.z&&Math.hypot(x._lt.mid[0]-c[0],x._lt.mid[1]-c[1])<=2*S.d*1000);
+    return {n:g.length,med:median(g.map(x=>x._v))};});
+}
+function card(w,c,lbl){
+  return `<div><div class="eyebrow"><span class="sw" style="background:${c}"></span>${lbl}</div><div class="who">${esc(title(w.l))}</div>
+  <div class="v">${fmt(w._v,0)}</div><div class="note" style="margin:0">${unitLbl()}</div>
+  <div class="k">${esc(w.u)}<br>Reach ${fmt(w.reach)} m · ${fmt(w.ss)} m subsea<br>Spud ${esc(w.sp||'—')}${w.ft?` · on ${esc(w.ft)}`:''}<br>GOR ${fmt(w.gor)} scf/bbl</div>
+  <button class="btn" data-goto="${w.id}" style="margin-top:6px">Well details</button></div>`;
+}
+function panePairs(){
+  const S=PR[PR.f],period=document.getElementById('period').textContent;
+  const basisTxt={f12:'first 12 months on production',f6:'first 6 months on production',cal:period}[PR.basis];
+  const g=PAIRS.map(p=>p.gap).filter(x=>x<99),two=g.filter(x=>x>=2).length,p=PAIRS[PR.sel];
+  const seg=(k,opts)=>`<div class="seg sm" role="group">${opts.map(([v,t])=>`<button data-pr="${k}" data-v="${v}" aria-pressed="${PR[k]===v}">${t}</button>`).join('')}</div>`;
+  const sl=(id,lbl,v,min,max,step,u)=>`<div class="sl"><label for="${id}">${lbl}</label><output id="${id}-o">${v}${u}</output><input type="range" id="${id}" data-u="${u}" min="${min}" max="${max}" step="${step}" value="${v}"></div>`;
+  let det='';
+  if(p){const [gh,gl]=groupStats(p),ac=css('--accent'),sc=css('--sel'),f=PR.basis!=='cal'&&p.hi.c&&p.lo.c;
+    const per=(w,arr)=>arr.slice(0,PR.basis==='f6'?6:PR.basis==='f12'?12:24).map(v=>v==null?null:v/(w.reach/100));
+    const flags=[p.lenr>1.3?`Laterals differ by ${Math.round((p.lenr-1)*100)}% in length`:'',
+      ...[p.hi,p.lo].filter(w=>{const d=PR.basis==='cal'?w.yd:w['d'+(PR.basis==='f12'?12:6)],full=PR.basis==='cal'?D.total_days:(PR.basis==='f12'?365:182);return d&&d<.8*full;}).map(w=>`${esc(title(w.l))} well had notable downtime`),
+      ...[p.hi,p.lo].filter(w=>w.cm).map(w=>`${esc(title(w.l))} well is in a commingled pool`)].filter(Boolean);
+    det=`<h3>Selected pair · ${p.gap.toFixed(1)}× gap</h3>
+    <div class="duo">${card(p.hi,ac,'Higher')}${card(p.lo,sc,'Lower')}</div>
+    <p class="note">Laterals ${fmt(p.sp)} m apart · ${fmt(p.dz)} m depth difference · headings ${fmt(p.da)}° apart${p.ds!=null?` · spud ${fmt(p.ds)} months apart`:''}.</p>
+    ${flags.map(x=>`<span class="flag">${x}</span>`).join('')}
+    ${f?curve([{v:per(p.hi,PR.prod==='oil'?p.hi.co:p.hi.c),c:ac},{v:per(p.lo,PR.prod==='oil'?p.lo.co:p.lo.c),c:sc}])
+       :bars([{v:p.hi.boe.map(v=>v/(p.hi.reach/100)),c:ac,name:p.hi.u},{v:p.lo.boe.map(v=>v/(p.lo.reach/100)),c:sc,name:p.lo.u}],{h:140})+`<div class="note" style="margin-top:0">Monthly BOE per 100 m of lateral, ${period}</div>`}
+    <p class="note">Nearby wells of each company (same formation, within ${fmt(2*S.d,1)} km and ${S.z} m depth): ${esc(title(p.hi.l))} ${gh.n} well${gh.n===1?'':'s'}, median ${fmt(gh.med)} · ${esc(title(p.lo.l))} ${gl.n} well${gl.n===1?'':'s'}, median ${fmt(gl.med)}. A gap that holds across both groups is much stronger evidence than one pair.</p>
+    <div class="row"><button class="btn" id="pinpair">Pin both to compare</button><button class="btn" id="clrpair">Clear selection</button></div>`;}
+  return `<div class="eyebrow">Company vs company</div><h2>Closest wells from different licensees</h2>
+  <p class="note">Each pair is two ${PR.f} wells from different licensees, landed at nearly the same depth with laterals running side by side. Production is compared per 100 m of lateral over the ${basisTxt}, adjusted for downtime using reported hours.</p>
+  <div class="segs">${seg('f',[['Montney','Montney'],['Duvernay','Duvernay']])}${seg('prod',[['oil','Oil'],['boe','BOE']])}</div>
+  <div class="segs">${seg('basis',[['f12','First 12 mo'],['f6','First 6 mo'],['cal',period]])}</div>
+  ${PR.basis!=='cal'?`<p class="note">First-month comparisons only include wells that started producing in Feb 2022 or later (public monthly data begins Jan 2022). Choose ${esc(period)} to include older wells.</p>`:''}
+  ${PR.focus?`<p class="note">Showing matches for one well only. <button class="btn" id="unfocus">Show all pairs</button></p>`:''}
+  ${state.op?`<p class="note">Showing pairs that include ${esc(title(state.op))} (licensee filter in the header).</p>`:''}
+  <details class="set" ${PR.open?'open':''}><summary>Matching rules</summary>
+  ${sl('pr-d','Max spacing between laterals',S.d,.5,5,.1,' km')}
+  ${sl('pr-z','Max depth difference (subsea)',S.z,5,80,5,' m')}
+  ${sl('pr-az','Max heading difference',PR.az,5,45,5,'°')}
+  ${sl('pr-sp','Max spud date gap',PR.sp,6,60,6,' mo')}
+  ${sl('pr-gor','Max GOR ratio',PR.gor,1.25,5,.25,'×')}
+  <div class="chk"><label><input type="checkbox" id="pr-mutual" ${PR.mutual?'checked':''}> Closest match only (each well's nearest is the other)</label>
+  <label><input type="checkbox" id="pr-excom" ${PR.excom?'checked':''}> Exclude commingled pools</label>
+  <label><input type="checkbox" id="pr-len" ${PR.len?'checked':''}> Hide pairs whose laterals differ by more than 30%</label></div>
+  <p class="note">Defaults: Montney 1.6 km (about one section) and 30 m, Duvernay 3 km and 25 m, headings within 30°, spud within 3 years, GOR within 3×. Depth is below sea level (kelly bushing elevation minus max TVD) so surface elevation doesn't skew it.</p></details>
+  <div class="stat"><div><div class="v">${fmt(PAIRS.length)}</div><div class="u">pairs</div></div>
+  <div><div class="v">${g.length?median(g).toFixed(1)+'×':'—'}</div><div class="u">median gap</div></div>
+  <div><div class="v">${g.length?Math.round(100*two/g.length)+'%':'—'}</div><div class="u">at 2× or more</div></div></div>
+  ${det}
+  <h3>All pairs, largest gap first</h3>
+  ${PAIRS.length?`<div class="tw"><table><thead><tr><th class="n">Gap</th><th>Higher</th><th>Lower</th><th class="n">Apart m</th><th class="n">Δ depth</th></tr></thead><tbody>
+  ${PAIRS.slice(0,250).map((q,i)=>`<tr class="click ${i===PR.sel?'me':''}" data-pair="${i}"><td class="n">${q.gap<99?q.gap.toFixed(1)+'×':'—'}</td><td>${esc(title(q.hi.l)).slice(0,20)}</td><td>${esc(title(q.lo.l)).slice(0,20)}</td><td class="n">${fmt(q.sp)}</td><td class="n">${fmt(q.dz)}</td></tr>`).join('')}
+  </tbody></table></div>${PAIRS.length>250?`<p class="note">Showing the first 250 of ${fmt(PAIRS.length)}.</p>`:''}`
+  :`<p class="empty">No pairs meet these rules. Loosen the spacing or depth limits, or switch the comparison period.</p>`}
+  <p class="note">Laterals are drawn as straight lines from an estimated heel (about 450 m from surface) to the bottom hole. Licensee is the current licensee, so some wells were drilled by an earlier owner. Public data has no completion design, landing interval or parent-child timing: those are the variables to load in Mercury to explain a gap.</p>`;
+}
+let prT=null;
+function wirePairs(p){
+  p.querySelectorAll('[data-pr]').forEach(b=>b.onclick=()=>{const k=b.dataset.pr;PR[k]=b.dataset.v;PR.sel=null;renderPane();drawSel();});
+  const S=PR[PR.f],map_={'pr-d':[S,'d'],'pr-z':[S,'z'],'pr-az':[PR,'az'],'pr-sp':[PR,'sp'],'pr-gor':[PR,'gor']};
+  Object.entries(map_).forEach(([id,[o,k]])=>{const el=document.getElementById(id);if(!el)return;
+    el.oninput=()=>{document.getElementById(id+'-o').textContent=el.value+el.dataset.u;
+      clearTimeout(prT);prT=setTimeout(()=>{o[k]=+el.value;PR.sel=null;PR.open=true;const y=p.scrollTop;renderPane();drawSel();document.getElementById('pane').scrollTop=y;},180);};});
+  [['pr-mutual','mutual'],['pr-excom','excom'],['pr-len','len']].forEach(([id,k])=>{const el=document.getElementById(id);if(el) el.onchange=()=>{PR[k]=el.checked;PR.sel=null;PR.open=true;renderPane();drawSel();};});
+  const det=p.querySelector('details.set'); if(det) det.ontoggle=()=>{PR.open=det.open;};
+  p.querySelectorAll('tr[data-pair]').forEach(r=>r.onclick=()=>{PR.sel=+r.dataset.pair;const q=PAIRS[PR.sel];renderPane();drawSel();
+    map.flyToBounds(L.latLngBounds([q.hi.sh,q.hi.bh,q.lo.sh,q.lo.bh]).pad(.6),{duration:.6,maxZoom:13});document.getElementById('pane').scrollTop=0;});
+  p.querySelectorAll('[data-goto]').forEach(b=>b.onclick=()=>select(b.dataset.goto,false));
+  const pp=document.getElementById('pinpair'); if(pp) pp.onclick=()=>{const q=PAIRS[PR.sel];[q.hi.id,q.lo.id].forEach(id=>{if(!state.cmp.includes(id))state.cmp.push(id);});while(state.cmp.length>6)state.cmp.shift();renderPane();};
+  const cp=document.getElementById('clrpair'); if(cp) cp.onclick=()=>{PR.sel=null;renderPane();drawSel();};
+  const uf=document.getElementById('unfocus'); if(uf) uf.onclick=()=>{PR.focus=null;PR.sel=null;renderPane();drawSel();};
+}
+
 // --- wiring ---
 document.querySelectorAll('.seg button').forEach(b=>b.onclick=()=>{state.f=b.dataset.f;document.querySelectorAll('.seg button').forEach(x=>x.setAttribute('aria-pressed',x===b));syncOp();render();renderPane();});
-document.getElementById('op').onchange=e=>{state.op=e.target.value;render();renderPane();};
+document.getElementById('op').onchange=e=>{state.op=e.target.value;PR.sel=null;render();renderPane();};
 document.getElementById('top20').onchange=e=>{state.top20=e.target.checked;syncOp();render();};
 document.getElementById('lat').onchange=e=>{state.lat=e.target.checked;render();};
-document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{state.tab=b.dataset.t;renderPane();});
+document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{state.tab=b.dataset.t;if(state.tab==='pairs'&&state.f!=='all')PR.f=state.f;renderPane();drawSel();});
 const mq=window.matchMedia('(prefers-color-scheme: dark)');
 const rerender=()=>{drawBase();render();};
 mq.addEventListener&&mq.addEventListener('change',rerender);
